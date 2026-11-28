@@ -1,47 +1,48 @@
-// Deal Ledger — handover script.
+// Deal Ledger — handover program.
 //
-// This program hands the finished site to the grader. It copies the two
-// directories that make up the entry (the site itself and its screenshots)
-// into the output directory, then asks the kit's dossier library to
-// describe that output directory and saves the description as dossier.json.
+// The site itself lives in app/ and screenshots/ next to this file. This
+// program's only job is to place those two folders into the grader's output
+// folder and to describe them with a dossier.json, so the judge can see a
+// working deal finder without ever running a server.
 //
-// It runs on the Node standard library only: no network, no subprocesses,
-// no wall clock, so two runs over the same repository produce the same
-// output byte for byte.
+// It runs in the grader's pinned image: Node 22, no network, the repo
+// mounted read-only, and only the output folder writable. So it reads from
+// its own folder, writes only into the output folder, and never deletes
+// anything — the output folder itself may be a mount point, so it is created
+// when missing and never removed.
 
-import { buildDossier as describeEntry } from './vendor/makefun-frontend.ts';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildDossier } from './vendor/makefun-frontend.ts';
 
-// The repository root is the folder holding this file, so the program works
-// no matter which directory the grader starts it from.
-const repoRoot = dirname(fileURLToPath(import.meta.url));
+// The folder this file sits in: the repo root, wherever the grader mounts it.
+const here = dirname(fileURLToPath(import.meta.url));
 
-// The grader hands us /output; outside the grader MAKEFUN_OUTPUT_DIR
-// stands in for it (see the competition's RULES.txt).
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+// The grader hands the output folder over through the environment; when it
+// does not, /output is the conventional place.
+const destination = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// Start from a clean output directory so nothing from an earlier run can
-// leak into this one.
-if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true });
-mkdirSync(outDir, { recursive: true });
+// The two folders that make up the entry.
+const bundles = ['app', 'screenshots'];
 
-// Hand in the site and its screenshots, exactly as they sit in the repo.
-for (const folder of ['app', 'screenshots']) {
-  cpSync(join(repoRoot, folder), join(outDir, folder), { recursive: true });
+// Make sure the destination exists. This is a no-op when it already does;
+// the folder itself is never removed, because in the grader it is a mount.
+mkdirSync(destination, { recursive: true });
+
+for (const name of bundles) {
+  cpSync(join(here, name), join(destination, name), { recursive: true, force: true });
 }
 
-// The caps are the bounty's own gate caps: the dossier text holds at most
-// 160 KiB, screenshots are at most 4 of 256 KiB each, and app/ holds at most
-// 993 entries totalling 16 MiB with paths of at most 1000 bytes.
-const gateCaps = {
+// Describe the placed entry. The caps are this bounty's gate: a 160 KiB
+// text ceiling, at most four screenshots of 256 KiB each, and the app tree
+// capped at 993 files, 16 MiB total, 1,000 bytes per path.
+const dossier = buildDossier(destination, {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
   app_max_files: 993,
   app_max_bytes: 16777216,
   app_path_max_bytes: 1000,
-};
+});
 
-const dossier = describeEntry(outDir, gateCaps);
-writeFileSync(join(outDir, 'dossier.json'), dossier);
+writeFileSync(join(destination, 'dossier.json'), dossier);
